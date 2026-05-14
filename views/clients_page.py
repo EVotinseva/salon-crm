@@ -13,7 +13,6 @@ from db.queries import (
     cancel_tariff_connection,
     create_client,
     get_all_clients,
-    get_client_by_phone,
     get_client_history,
     get_clients_stats,
     get_connections_by_client,
@@ -36,11 +35,11 @@ def _fmt_phone(p: str | None) -> str:
 def _fmt_money(v) -> str:
     return f"{int(v):,}".replace(",", " ") + " ₽" if v is not None else "—"
 
-def _on_phone_change() -> None:
-    st.session_state.cs_client   = None
-    st.session_state.cs_show_form = False
+def _on_search_change() -> None:
+    #при изменении строки поиска сбрасываем выбранного клиента
+    st.session_state.cs_client  = None
+    st.session_state.cs_editing = False
     st.session_state.pop("cs_reg_success", None)
-    st.session_state.cs_editing  = False
 
 
 #карточка клиента
@@ -318,25 +317,47 @@ def show() -> None:
 
     if mode == "search":
         st.divider()
-        st.text_input(
-            "Номер телефона клиента",
-            placeholder="+79001234567",
-            key="cs_phone_input",
-            on_change=_on_phone_change,
-            help="Формат: +7XXXXXXXXXX",
-        )
-        phone_input: str = (st.session_state.get("cs_phone_input") or "").strip()
-
-        if phone_input and st.session_state.get("cs_client") is None:
-            raw = get_client_by_phone(phone_input)
-            st.session_state.cs_client = dict(raw) if raw else None
+        query: str = st.text_input(
+            "Поиск клиента",
+            placeholder="Введите фамилию, имя или номер телефона...",
+            key="cs_search_query",
+            on_change=_on_search_change,
+        ).strip()
 
         client = st.session_state.get("cs_client")
+
         if client:
+            #показываем карточку выбранного клиента
+            if st.button("← Вернуться к результатам поиска", key="cs_back"):
+                st.session_state.cs_client  = None
+                st.session_state.cs_editing = False
+                st.rerun()
             _show_client_card(client)
             _show_history_tabs(client["id"])
-        elif phone_input:
-            st.warning(f"Клиент с номером **{phone_input}** не найден в системе.")
+
+        elif query:
+            if len(query) < 2:
+                st.caption("Введите не менее 2 символов для поиска.")
+            else:
+                results = get_all_clients(search_name=query)
+                if not results:
+                    st.warning(f"По запросу «{query}» клиентов не найдено.")
+                elif len(results) == 1:
+                    #единственное совпадение — сразу показываем карточку
+                    st.session_state.cs_client = dict(results[0])
+                    st.rerun()
+                else:
+                    st.caption(f"Найдено: {len(results)} клиентов. Выберите нужного.")
+                    for r in results:
+                        full = " ".join(filter(None, [
+                            r["last_name"], r["first_name"], r.get("middle_name"),
+                        ]))
+                        label = f"{full}   —   {r['phone']}"
+                        if st.button(label, key=f"cs_pick_{r['id']}", use_container_width=True):
+                            st.session_state.cs_client = dict(r)
+                            st.rerun()
+        else:
+            st.caption("Начните вводить имя или номер телефона.")
 
     elif mode == "register":
         st.divider()
